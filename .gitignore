@@ -11,3 +11,4 @@ test_meta.py
 data.json
 analysis/
 .claude/
+cache/

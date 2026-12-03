@@ -256,6 +256,13 @@ def build_all(span_days=30):
                     "serie": sorted(d.values(), key=lambda s: s["data"])}
                    for name, d in no_tmp.items()]
 
+    try:   # tabella "Ad del corso": funnel per singola ad (mai bloccante per il resto della dashboard)
+        import ads_funnel
+        from leads import _svc
+        ads_data = ads_funnel.build_ads(_svc(), closures, span_days, dmax, SPEND_MULT)
+        print(f"  tabella ad: {len(ads_data['ads'])} ad, funnel {'ok' if ads_data['funnel'] else 'NON disponibile'}")
+    except Exception as e:
+        print("  (tabella ad saltata:", str(e)[:90], ")"); ads_data = None
     try:
         _cfg = costo_fisso_giorno()
     except Exception as e:
@@ -267,6 +274,7 @@ def build_all(span_days=30):
             "fogli_illeggibili": sorted(__import__("leads").SHEET_ERRORS),
             "fogli_lead_ko": _fogli_ko(),
             "creative": _creative(dmin, dmax),
+            "ads": ads_data,
             "google_stale": [{"fonte": tab, "ultimo": last, "giorni": (dt.date.today() - dt.date.fromisoformat(last)).days}
                              for (_sid, tab), last in SOURCE_LAST.items()
                              if 3 <= (dt.date.today() - dt.date.fromisoformat(last)).days <= 30]}

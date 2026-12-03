@@ -344,7 +344,7 @@ function renderOverview(){
   const rowCls=r=>r==null?"":(r>=2?"rg":r>=1?"ry":"rr");
   const tr=({c,m})=>`<tr class="${rowCls(m.roas)}" onclick='go(${JSON.stringify(c.corso)})'>
       <td class="corso">${c.corso}<span class="badge">${c.account}</span>${c.google_attivo?'<span class="badge">+G</span>':''}</td>
-      <td>${eur(m.spesa)}</td><td>${eur2(m.cpl)}</td><td>${N(m.lead)}</td><td>${N(m.call)}</td><td>${eur2(m.cpcall)}</td>
+      <td>${eur(m.spesa)}</td><td>${eur2(m.cpl)}</td><td>${N(m.lead)}</td><td title="${N(m.risposte)} risposte su ${N(m.lead_auto)} lead dell'automazione WhatsApp">${pct(m.risposta_pct)}</td><td>${N(m.call)}</td><td>${eur2(m.cpcall)}</td>
       <td>${m.chiusure}</td><td>${eur2(m.cpa)}</td><td>${eur(m.incassato)}</td>
       <td style="color:${m.margine>=0?'var(--good)':'var(--bad)'};font-weight:600">${eur(m.margine)}</td>
       <td><span class="pill ${cls(m.roas_fatt)}">${xx(m.roas_fatt)}</span></td>
@@ -353,14 +353,14 @@ function renderOverview(){
   // corsi SENZA ads (solo incassi) in fondo, separati
   const noads=(DATA.corsi_noads||[]).map(c=>{let inc=0,ch=0,ca=0,fatt=0;for(const s of c.serie)if(s.data>=from&&s.data<=to){inc+=s.incassato;fatt+=(s.fatturato||0);ch+=s.chiusure;ca+=(s.call||0)}return{corso:c.corso,inc,fatt,ch,ca};})
                 .filter(x=>x.inc||x.ch||x.ca).sort((a,b)=>b.inc-a.inc);
-  const noTr=x=>`<tr style="opacity:.75"><td class="corso">${x.corso}<span class="badge">no ads</span></td><td class="mut">—</td><td class="mut">—</td><td class="mut">—</td><td>${x.ca||"—"}</td><td class="mut">—</td><td>${x.ch}</td><td class="mut">—</td><td>${eur(x.inc)}</td><td style="color:${x.fatt>=0?'var(--good)':'var(--bad)'}">${eur(x.fatt*INC_STIMA)}</td><td class="mut">—</td><td class="mut">—</td></tr>`;
-  const noadsBlock=noads.length?`<tr class="grp"><td colspan="12">Corsi senza ADS — solo incassi (nessuna spesa)</td></tr>`+noads.map(noTr).join(""):"";
+  const noTr=x=>`<tr style="opacity:.75"><td class="corso">${x.corso}<span class="badge">no ads</span></td><td class="mut">—</td><td class="mut">—</td><td class="mut">—</td><td class="mut">—</td><td>${x.ca||"—"}</td><td class="mut">—</td><td>${x.ch}</td><td class="mut">—</td><td>${eur(x.inc)}</td><td style="color:${x.fatt>=0?'var(--good)':'var(--bad)'}">${eur(x.fatt*INC_STIMA)}</td><td class="mut">—</td><td class="mut">—</td></tr>`;
+  const noadsBlock=noads.length?`<tr class="grp"><td colspan="13">Corsi senza ADS — solo incassi (nessuna spesa)</td></tr>`+noads.map(noTr).join(""):"";
   const openC=accOpen.corsi;
   html+=`<div class="card">
     <h2 class="acch${openC?"":" closed"}" onclick='toggleAcc("corsi")' style="text-transform:none;font-weight:700;color:var(--txt);${openC?"":"margin-bottom:0"}">
       <span class="chev">${openC?"▾":"▸"}</span>Corsi — ordinati per ROAS <span class="mut" style="font-weight:400;font-size:12px">· clicca un corso · intestazioni per riordinare</span></h2>
     ${openC?`<div class="scroll"><table id="ovt"><thead><tr>
-      ${th("corso","Corso")}${th("spesa","Spesa")}${th("cpl","CPL")}${th("lead","Lead")}${th("call","Call")}${th("cpcall","C/Call")}${th("chiusure","Chiusure")}${th("cpa","CPA")}${th("incassato","Incassato")}${th("margine","Margine")}${th("roas_fatt","ROAS fatt.")}${th("roas_inc","ROAS inc.")}
+      ${th("corso","Corso")}${th("spesa","Spesa")}${th("cpl","CPL")}${th("lead","Lead")}${th("risposta_pct","Risp. WA")}${th("call","Call")}${th("cpcall","C/Call")}${th("chiusure","Chiusure")}${th("cpa","CPA")}${th("incassato","Incassato")}${th("margine","Margine")}${th("roas_fatt","ROAS fatt.")}${th("roas_inc","ROAS inc.")}
     </tr></thead><tbody>${rows.map(tr).join("")}${noadsBlock}</tbody></table></div>`:""}</div>`;
   // Business Intelligence in fondo
   html+=alertsCard();
@@ -389,6 +389,100 @@ function gcampOf(c){
     for(const tp in s.gcamp){const o=gc[tp]||(gc[tp]={lead:0,inc:0,ch:0,spesa:0}),g=s.gcamp[tp];
       o.lead+=g.lead;o.inc+=g.inc;o.ch+=g.ch;o.spesa+=(g.spesa||0);}
   return gc;
+}
+// ---- "Ad del corso": funnel per singola ad (lead -> risposta WhatsApp -> call -> vendita) e stima del ROAS.
+// Metodo della classifica ad del 2/12/2026: correzione per pochi dati lungo il funnel (pesi 10/50/200)
+// + simulazione per la probabilita' che l'ad sia migliore della media del corso.
+const AD_K={r:10,c:50,v:200}, AD_CALL_GG=4, AD_VEND_GG=10, AD_SIMS=2000;
+let adK="rank", adDir=1;
+function adRng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function adNorm(r){let u=0,v=0;while(!u)u=r();while(!v)v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+function adGamma(k,r){if(k<1)return adGamma(k+1,r)*Math.pow(r()||1e-12,1/k);const d=k-1/3,c=1/Math.sqrt(9*d);
+  for(;;){let x,v;do{x=adNorm(r);v=1+c*x}while(v<=0);v=v*v*v;const u=r();
+    if(u<1-.0331*x*x*x*x||Math.log(u)<.5*x*x+d*(1-v+Math.log(v)))return d*v}}
+function adBeta(a,b,r){const x=adGamma(Math.max(a,1e-3),r),y=adGamma(Math.max(b,1e-3),r);return x/(x+y)}
+function adSum(x,f,t){
+  const o={x,spesa:0,lead:0,n:0,tro:0,risp:0,n_call:0,call:0,n_mat:0,vend_mat:0,fatt_mat:0,vend:0};
+  const mc=addD(DATA.a,-AD_CALL_GG), mv=addD(DATA.a,-AD_VEND_GG);
+  for(const d in x.d){ if(d<f||d>t) continue; const v=x.d[d];
+    o.spesa+=v[0]; o.lead+=v[1]; o.n+=v[2]; o.tro+=v[3]; o.risp+=v[4]; o.vend+=v[6];
+    if(d<=mc){o.n_call+=v[3]; o.call+=v[5]}          // call: solo lead con almeno 4 giorni
+    if(d<=mv){o.n_mat+=v[3]; o.vend_mat+=v[6]; o.fatt_mat+=v[7]} }   // vendite: lead con almeno 10 giorni
+  o.lt=Math.max(o.lead,o.n); o.cpl=o.lead?o.spesa/o.lead:null;
+  o.risp_pct=o.tro?o.risp/o.tro*100:null; o.call_pct=o.n_call?o.call/o.n_call*100:null;
+  o.nc_pct=o.n>=10?(o.n-o.tro)/o.n*100:null;
+  return o;
+}
+function adRates(l){const s=k=>l.reduce((a,o)=>a+o[k],0);
+  return {r:s("tro")?s("risp")/s("tro"):null,Nr:s("tro"),c:s("n_call")?s("call")/s("n_call"):null,Nc:s("n_call"),
+          v:s("n_mat")?s("vend_mat")/s("n_mat"):null,Nv:s("n_mat"),vm:s("vend_mat"),fm:s("fatt_mat"),spesa:s("spesa"),lt:s("lt")}}
+function adEstimate(rows,histCourse,histBrand){
+  // base = storico del corso (tutti i giorni disponibili), poi del brand: regge anche gli intervalli recenti senza vendite mature
+  const g=adRates(rows), hc=adRates(histCourse), hb=adRates(histBrand);
+  const mix=(gr,N,br,minN)=>{const w=gr==null?0:Math.min(1,N/minN);return w*(gr||0)+(1-w)*(br||0)};
+  const base={r:mix(hc.r,hc.Nr,hb.r,150),c:mix(hc.c,hc.Nc,hb.c,300),v:mix(hc.v,hc.Nv,hb.v,600)};
+  const p={r:mix(g.r,g.Nr,base.r,150),c:mix(g.c,g.Nc,base.c,300),v:mix(g.v,g.Nv,base.v,600)};
+  const baseP=hc.vm>=5?hc.fm/hc.vm:(hb.vm?hb.fm/hb.vm:390); p.prezzo=(g.fm+5*baseP)/(g.vm+5);
+  p.ref=g.spesa?p.v*g.lt*p.prezzo/g.spesa:null;     // ROAS di riferimento del corso (stessa base delle ad)
+  for(const o of rows){
+    const r_est=(o.risp+AD_K.r*p.r)/(o.tro+AD_K.r);
+    const pc=p.r?Math.min(.95,p.c*(r_est/p.r)):p.c, c_est=(o.call+AD_K.c*pc)/(o.n_call+AD_K.c);
+    const pv=p.c?Math.min(.9,p.v*(c_est/p.c)):p.v;
+    const al=AD_K.v*pv+o.vend_mat, be=AD_K.v*(1-pv)+(o.n_mat-o.vend_mat);
+    const prezzo=(o.fatt_mat+3*p.prezzo)/(o.vend_mat+3);
+    o.roas=null; o.pm=null;
+    if(o.spesa>0 && pv>0 && o.lt>0){
+      let h=0; for(const ch of o.x.id) h=Math.imul(h,31)+ch.charCodeAt(0)|0;
+      const rng=adRng(h), k=o.lt*prezzo/o.spesa, sims=new Float64Array(AD_SIMS); let meglio=0;
+      for(let i=0;i<AD_SIMS;i++){sims[i]=adBeta(al,be,rng)*k; if(p.ref&&sims[i]>p.ref)meglio++}
+      sims.sort(); o.roas=sims[AD_SIMS>>1]; o.pm=p.ref?meglio/AD_SIMS:null;
+    }
+    const pura=o.spesa/(DATA.spesa_mult||1);
+    o.ver=(pura<30||o.lead<8||o.pm==null)?"ins":o.pm>=.8?"buona":o.pm<=.2?"cattiva":"media";
+  }
+  return p;
+}
+function adCard(c){
+  const A=DATA.ads, h=`<h2>Ad del corso — dalla peggiore alla migliore</h2>`;
+  if(!A||!A.ads) return `<div class="card">${h}<div class="note">I dati per singola ad arrivano col prossimo aggiornamento automatico della dashboard.</div></div>`;
+  const f=from<A.da?A.da:from, acc=Object.fromEntries(DATA.corsi.map(x=>[x.corso,x.account]));
+  const all=A.ads.map(x=>adSum(x,f,to)).filter(o=>o.spesa>0);
+  const rows=all.filter(o=>o.x.c===c.corso);
+  if(!rows.length) return `<div class="card">${h}<div class="note">Nessuna ad di questo corso ha speso nell'intervallo selezionato.</div></div>`;
+  const hist=A.funnel?A.ads.filter(x=>acc[x.c]===c.account).map(x=>adSum(x,A.da,DATA.a)):[];
+  const p=A.funnel?adEstimate(rows,hist.filter(o=>o.x.c===c.corso),hist):null;
+  const VER={cattiva:["🔴","CATTIVA"],buona:["🟢","BUONA"],media:["🟡","nella media"],ins:["⚪","dati insufficienti"]};
+  const rk=o=>o.ver==="ins"?1e9-o.spesa:o.roas;      // ordine del reference: peggiore -> migliore, insufficienti in fondo
+  rows.sort((a,b)=>{ if(adK==="rank") return rk(a)-rk(b);
+    if(adK==="a") return adDir*a.x.a.localeCompare(b.x.a);
+    const va=a[adK]==null?-Infinity:a[adK], vb=b[adK]==null?-Infinity:b[adK]; return adDir*(va-vb); });
+  const th=(k,l)=>`<th data-k="${k}"${k==="a"?' style="text-align:left"':""}>${l}${adK===k?(adDir<0?" ▼":" ▲"):""}</th>`;
+  const rc={cattiva:"rr",buona:"rg",media:"ry",ins:""};
+  const fun=v=>A.funnel?v:`<span class="mut">—</span>`;
+  const tr=(o,i)=>`<tr class="${A.funnel?rc[o.ver]:""}" style="cursor:default">
+      <td class="mut">${i+1}</td>
+      <td class="corso" style="text-align:left">${o.x.a}${A.funnel&&o.nc_pct>=10?` <span title="lead mai contattati dall'automazione WhatsApp: esclusi dal giudizio dell'ad" style="color:var(--warn)">⚠️${Math.round(o.nc_pct)}% non contattati</span>`:""}</td>
+      <td style="text-align:left">${A.funnel?VER[o.ver].join(" "):'<span class="mut">—</span>'}</td>
+      <td style="text-align:left">${o.x.st||"—"}</td>
+      <td>${eur(o.spesa)}</td><td>${N(o.lead)}</td><td>${eur2(o.cpl)}</td>
+      <td title="${o.risp} risposte su ${o.tro} lead contattati">${fun(pct(o.risp_pct))}</td>
+      <td title="${o.call} call su ${o.n_call} lead con almeno ${AD_CALL_GG} giorni">${fun(pct(o.call_pct))}</td>
+      <td title="iscrizioni collegate ai lead dell'ad">${fun(o.vend)}</td>
+      <td>${fun(o.roas==null?"—":xx(o.roas))}</td></tr>`;
+  const recente=to>addD(DATA.a,-AD_VEND_GG);
+  return `<div class="card">${h}
+    ${!A.funnel?`<div class="alert"><span>🟡</span><span>${(A.errori||[]).join(" ")||"Risposte, call e vendite per ad non disponibili in questo aggiornamento."} Restano spesa, lead e CPL.</span></div>`:""}
+    <div class="scroll"><table id="adt"><thead><tr><th class="mut" data-k="rank" title="ordine: dalla peggiore alla migliore">#</th>
+      ${th("a","Ad")}<th style="text-align:left;cursor:default">Verdetto</th><th style="text-align:left;cursor:default">Stato</th>
+      ${th("spesa","Spesa")}${th("lead","Lead")}${th("cpl","CPL")}${th("risp_pct","Risposta")}${th("call_pct","Call")}${th("vend","Vendite")}${th("roas","ROAS stim.")}
+    </tr></thead><tbody>${rows.map(tr).join("")}</tbody></table></div>
+    <div class="note">Ad con spesa nell'intervallo${f>from?` (dati per ad disponibili dal ${fmtD(A.da)})`:""}. Spesa IVA inclusa come nel resto della dashboard; Stato = stato attuale su Meta.
+      <b>Risposta</b> = lead che hanno risposto al WhatsApp sui lead contattati dall'automazione. <b>Call</b> = lead con una call entro 30 giorni (solo lead con almeno ${AD_CALL_GG} giorni).
+      <b>Vendite</b> = iscrizioni collegate all'ultimo lead da ad della stessa persona nei 60 giorni prima.
+      <b>ROAS stim.</b> = vendite stimate dalle call e dalle risposte dell'ad, corrette con le vendite reali (lead con almeno ${AD_VEND_GG} giorni), × prezzo medio ÷ spesa: conta solo il fatturato collegabile ai lead dell'ad, quindi è più basso del ROAS del corso. Serve a confrontare le ad tra loro.
+      <b>Verdetto</b>: 🟢 almeno 80% di probabilità di fare meglio della media del corso, 🔴 al massimo 20%, ⚪ meno di €30 di spesa o meno di 8 lead.
+      ${p&&p.ref!=null?` Media del corso nel periodo: ROAS stim. ${xx(p.ref)}.`:""}
+      ${recente?`<br><span style="color:var(--warn);font-weight:700">⏳ Intervallo recente: le vendite degli ultimi ${AD_VEND_GG} giorni non sono ancora mature, il giudizio si basa soprattutto su risposte e call.</span>`:""}</div></div>`;
 }
 function renderCourse(name){
   const c=DATA.corsi.find(x=>x.corso===name);
@@ -482,7 +576,9 @@ function renderCourse(name){
           <div><div style="font-size:19px;font-weight:700">${eur2(t.cpa_matched)}</div><div class="mut" style="font-size:10px">matched</div></div>
         </div></div>
     </div></div>
+    ${adCard(c)}
     ${cmp}`;
+  document.querySelectorAll("#adt th[data-k]").forEach(t=>t.onclick=()=>{const k=t.dataset.k; adDir=(adK===k)?-adDir:(k==="a"?1:-1); adK=k; renderCourse(name);});
 }
 
 function drawBar(id,labels,vals){

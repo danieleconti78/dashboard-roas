@@ -9,9 +9,9 @@ CTX = ssl.create_default_context(cafile=certifi.where())
 ACCOUNTS = {"CALCIO": "act_505303364156004", "SPORTIVA": "act_9179156665539364"}
 
 
-def get_all(path, params):
+def get_all(path, params, token=None):
     """Ritorna tutte le righe seguendo la paginazione."""
-    params = {**params, "access_token": TOKEN}
+    params = {**params, "access_token": token or TOKEN}
     url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
     rows = []
     RETRIES = 7
@@ -73,6 +73,16 @@ def account_total(acc, s, e):
 
 
 PER_AD = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))   # (corso, ad_name) -> {data: [spesa pura, lead]}
+PER_AD_ID = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))  # ad_id -> {data: [spesa pura, lead Meta]} (tabella ad del corso)
+AD_INFO = {}                                                     # ad_id -> (account, corso, ad_name)
+
+
+def _leads_of(actions):
+    """Lead da modulo istantaneo Meta nella riga insights (come meta_leads._lead_val)."""
+    for a in (actions or []):
+        if a.get("action_type") == "onsite_conversion.lead_grouped":
+            return int(float(a.get("value", 0) or 0))
+    return 0
 
 
 def fetch_spend(span_days=60):
@@ -85,7 +95,7 @@ def fetch_spend(span_days=60):
             rows, got = [], -1
             for attempt in range(6):
                 rows = get_all(f"{acc}/insights", {
-                    "fields": "ad_name,adset_name,spend", "level": "ad",
+                    "fields": "ad_id,ad_name,adset_name,spend,actions", "level": "ad",
                     "time_range": _tr(s, e), "time_increment": "1", "limit": "1000"})
                 got = sum(float(r.get("spend", 0) or 0) for r in rows)
                 if expected == 0 or abs(got - expected) / expected <= 0.01:
@@ -102,6 +112,10 @@ def fetch_spend(span_days=60):
                     per_course[(account, course)] += spend
                     per_day[(account, course, r.get("date_start"))] += spend
                     PER_AD[(course, r.get("ad_name") or "?")][r.get("date_start")][0] += spend
+                    if r.get("ad_id"):
+                        AD_INFO[r["ad_id"]] = (account, course, r.get("ad_name") or "?")
+                        cell = PER_AD_ID[r["ad_id"]][r.get("date_start")]
+                        cell[0] += spend; cell[1] += _leads_of(r.get("actions"))
     return per_course, per_day, unattr
 
 
