@@ -467,7 +467,7 @@ date,campaign,cost
 2026-12-02,Search_Osservatore,34.591885
 2026-12-03,Search_Match_Analyst,30.803591
 2026-12-03,Search_Osservatore,31.760996
-2026-12-04,Search_Match_Analyst,29.650819
+2026-12-04,Search_Match_Analyst,29.960819
 2026-12-04,Search_Osservatore,27.529830
 2026-12-05,Search_Match_Analyst,31.262407
 2026-12-05,Search_Osservatore,28.932763
@@ -479,5 +479,7 @@ date,campaign,cost
 2026-12-08,Search_Osservatore,31.885568
 2026-12-09,Search_Match_Analyst,32.799712
 2026-12-09,Search_Osservatore,29.615724
-2026-12-10,Search_Match_Analyst,2.366303
-2026-12-10,Search_Osservatore,1.225304
+2026-12-10,Search_Match_Analyst,11.821580
+2026-12-10,Search_Osservatore,9.608019
+2026-12-11,Search_Match_Analyst,0.607822
+2026-12-11,Search_Osservatore,1.047839
