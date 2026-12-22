@@ -18,7 +18,8 @@ EPOCH = dt.date(1899, 12, 30)
 SPEND_MULT = 1.22   # +22% sulla spesa di default (es. IVA/markup): spesa trattata come 22% più alta
 ACCOUNT = {"Direttore Sportivo": "Calcio", "Istruttore Scuola Calcio": "Calcio",
            "Portieri": "Calcio", "Osservatore": "Calcio", "Match Analyst a 11": "Calcio",
-           "Calcio a 5 (Futsal)": "Calcio"}
+           "Calcio a 5 (Futsal)": "Calcio", "Osservatore Individual Club": "Calcio",
+           "Match Analyst Individual Club": "Calcio"}
 
 
 def parse_date(v):
@@ -126,6 +127,15 @@ def _fogli_ko():
     import leads
     nomi = {leads.AIC: "AIC_Leads_2026", leads.AIS: "AIS_Leads_2026", leads.PRES: "AIS_Leads (presenza)"}
     return sorted(nomi.get(s, s) for s in leads.SHEET_ERRORS)
+
+
+def _ads_precedenti():
+    """Tabella ad dell'ultimo dataset pubblicato (data.enc): conserva risposte/call/vendite gia' note."""
+    try:
+        return decrypt_data().get("ads")
+    except Exception as e:
+        print("  (dataset precedente non letto:", str(e)[:70], ")")
+        return None
 
 
 def build_all(span_days=30):
@@ -259,7 +269,7 @@ def build_all(span_days=30):
     try:   # tabella "Ad del corso": funnel per singola ad (mai bloccante per il resto della dashboard)
         import ads_funnel
         from leads import _svc
-        ads_data = ads_funnel.build_ads(_svc(), closures, span_days, dmax, SPEND_MULT)
+        ads_data = ads_funnel.build_ads(_svc(), closures, span_days, dmax, SPEND_MULT, prev=_ads_precedenti())
         print(f"  tabella ad: {len(ads_data['ads'])} ad, funnel {'ok' if ads_data['funnel'] else 'NON disponibile'}")
     except Exception as e:
         print("  (tabella ad saltata:", str(e)[:90], ")"); ads_data = None
@@ -280,13 +290,9 @@ def build_all(span_days=30):
                              if 3 <= (dt.date.today() - dt.date.fromisoformat(last)).days <= 30]}
 
 
-def encrypt_data(data, out="data.enc"):
-    """Cifra il dataset con la password della dashboard (AES-256-GCM, chiave da PBKDF2).
-    Password: env DASH_PASSWORD (cloud) o secrets/dash_password.txt (locale)."""
-    import os, base64
-    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+def _password():
+    """Password della dashboard: env DASH_PASSWORD (cloud) o secrets/dash_password.txt (locale)."""
+    import os
     pw = os.environ.get("DASH_PASSWORD", "").strip()
     if not pw:
         try:
@@ -295,7 +301,27 @@ def encrypt_data(data, out="data.enc"):
             pass
     if not pw:
         raise RuntimeError("DASH_PASSWORD mancante: imposta il secret su GitHub o secrets/dash_password.txt")
-    import hashlib
+    return pw
+
+
+def decrypt_data(path="data.enc"):
+    """Inverso di encrypt_data."""
+    import base64
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    e = {k: base64.b64decode(v) for k, v in json.load(open(path)).items()}
+    key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=e["salt"], iterations=150000).derive(_password().encode())
+    return json.loads(AESGCM(key).decrypt(e["iv"], e["ct"], None))
+
+
+def encrypt_data(data, out="data.enc"):
+    """Cifra il dataset con la password della dashboard (AES-256-GCM, chiave da PBKDF2)."""
+    import os, base64, hashlib
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    pw = _password()
     salt = hashlib.sha256(b"AIC-AIS-dashboard-salt-v1").digest()[:16]   # fisso: la chiave salvata nel browser resta valida tra i build giornalieri
     iv = os.urandom(12)
     key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=150000).derive(pw.encode())

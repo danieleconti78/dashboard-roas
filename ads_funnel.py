@@ -187,9 +187,23 @@ def read_call_phones(svc):
 
 
 # ---------------------------------------------------------------- unione
-def build_ads(svc, closures, span_days, dmax, spend_mult):
+META_GG = 88            # Meta restituisce i singoli lead solo degli ultimi 90 giorni
+
+
+def _riprendi(ser, prev, prima_di):
+    """Riporta da `prev` (tabella ad gia' pubblicata) foglio/contattati/risposte/call/vendite/fatturato dei lead
+    arrivati prima di `prima_di`, dove il dato nuovo manca o e' piu' povero. Spesa e lead Meta restano quelli nuovi."""
+    for x in (prev or {}).get("ads", []):
+        for d, v in x["d"].items():
+            if d < prima_di and x["id"] in ser and d in ser[x["id"]] and v[2] > ser[x["id"]][d][2]:
+                ser[x["id"]][d][2:] = v[2:]
+
+
+def build_ads(svc, closures, span_days, dmax, spend_mult, prev=None):
     """Lista ad con serie giornaliera compatta: d = {data: [spesa, lead Meta, lead foglio, contattati,
-    risposte, call, vendite, fatturato]} (spesa x SPEND_MULT; dal 3o valore in poi = coorte per data lead)."""
+    risposte, call, vendite, fatturato]} (spesa x SPEND_MULT; dal 3o valore in poi = coorte per data lead).
+    `prev` = tabella ad pubblicata: se il token non legge i lead restano i suoi risultati, con `funnel_al` = data
+    a cui sono fermi; se li legge, servono solo per i lead oltre i 90 giorni che Meta non restituisce piu'."""
     span = min(span_days, SPAN_MAX)
     since = dmax - dt.timedelta(days=span - 1)
     ser = defaultdict(lambda: defaultdict(lambda: [0.0, 0, 0, 0, 0, 0, 0, 0.0]))
@@ -231,6 +245,14 @@ def build_ads(svc, closures, span_days, dmax, spend_mult):
                 c[5] += 1
             c[6] += x["vend"]; c[7] += x["fatt"]
 
+    funnel, funnel_al = leadmap is not None, dmax.isoformat()
+    if prev and prev.get("funnel"):
+        if funnel:
+            _riprendi(ser, prev, (today_it() - dt.timedelta(days=META_GG)).isoformat())
+        else:
+            funnel, funnel_al = True, prev.get("funnel_al") or max((d for x in prev["ads"] for d, v in x["d"].items() if v[2]), default="")
+            _riprendi(ser, prev, "9999")
+
     out = []
     for ad_id, days in ser.items():
         if ad_id not in meta_spend.AD_INFO or not any(v[0] for v in days.values()):
@@ -238,4 +260,4 @@ def build_ads(svc, closures, span_days, dmax, spend_mult):
         acc, corso, nome = meta_spend.AD_INFO[ad_id]
         out.append({"id": ad_id, "c": corso, "a": nome, "st": stato.get(ad_id, ""),
                     "d": {d: [round(v[0], 2)] + v[1:7] + [round(v[7], 2)] for d, v in sorted(days.items())}})
-    return {"da": since.isoformat(), "funnel": leadmap is not None, "errori": ERRORI, "ads": out}
+    return {"da": since.isoformat(), "funnel": funnel, "funnel_al": funnel_al, "errori": ERRORI, "ads": out}

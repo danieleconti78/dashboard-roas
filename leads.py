@@ -35,7 +35,9 @@ TABS = {
 AUTO_TABS = {
     AIC: {"Osservatore_auto": "Osservatore", "Match_Analyst_auto": "Match Analyst a 11",
           "Portieri_auto": "Portieri", "ISC_auto": "Istruttore Scuola Calcio",
-          "DS_auto": "Direttore Sportivo", "Istruttore_A5_auto": "Calcio a 5 (Futsal)"},
+          "DS_auto": "Direttore Sportivo", "Istruttore_A5_auto": "Calcio a 5 (Futsal)",
+          "IC_Osservatore_auto": "Osservatore Individual Club",     # Individual Club, dall'11 dic 2026
+          "IC_Match_Analyst_auto": "Match Analyst Individual Club"},
     AIS: {"Match_Volley_auto": "Match Analyst Pallavolo", "Match_Basket_auto": "Match Analyst Basket",
           "Pilates_Mat_auto": "Pilates Matwork", "Pilates_Ref_auto": "Pilates Reformer",
           "Mental_Coach_auto": "Mental Coach", "Istr_Running_auto": "Istruttore Running",
@@ -76,9 +78,9 @@ def auto_tabs(svc):
     try:
         for s in svc.spreadsheets().get(spreadsheetId=AIS).execute()["sheets"]:
             t = s["properties"]["title"]
-            m = re.fullmatch(r"Reformer_([A-Za-z]+)_auto", t)
+            m = re.fullmatch(r"Reformer_([A-Za-z]+(?:_[A-Za-z]+)*)_auto", t)
             if m and t not in out[AIS]:
-                out[AIS][t] = f"Reformer presenza {m.group(1).title()}"
+                out[AIS][t] = f"Reformer presenza {m.group(1).replace('_', ' ').title()}"
                 print(f"  (nuova sede presenza scoperta: {t})")
     except Exception as e:
         print(f"  (scoperta tab AUTO saltata: {str(e)[:60]})")
