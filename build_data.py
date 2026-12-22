@@ -11,7 +11,7 @@ from leads import read_leads, read_auto_funnel
 from meta_leads import fetch_lead_counts
 from site_leads import read_site
 from google_spend import read_google_spend, SOURCE_LAST
-from calendar_calls import read_calls
+from calendar_calls import read_calls, calls_from_log, merge_log
 
 SID = "1L_6TVhbKtguDhNxyE9GxicpZpc1dvb1Ow7rk-gM3pC4"
 EPOCH = dt.date(1899, 12, 30)
@@ -165,6 +165,16 @@ def build_all(span_days=30):
 
     courses = sorted(set(c for c, _ in spend_day) | set(x["course"] for x in closures)
                      | set(c for c, _ in leads_day) | set(c for c, _ in gleads_day))
+    try:   # Pugilato e Reformer in presenza: call dal registro promemoria (nel calendario non si riconoscono)
+        from leads import _svc as _lsvc, batch_get
+        from ads_funnel import CALL_LOG
+        sedi = [c for c in courses if c.startswith("Reformer presenza ")]
+        rng = f"{CALL_LOG[1]}!A2:I"
+        log, primo, senza_sede = calls_from_log(batch_get(_lsvc(), CALL_LOG[0], [rng]).get(rng, []), sedi, lead_first)
+        calls_day = merge_log(calls_day, log, primo, sedi)
+        print(f"  call dal registro: {sum(log.values())} (in presenza senza sede: {senza_sede})")
+    except Exception as e:
+        print("  (registro call saltato:", str(e)[:90], ")")
     corsi = []
     for c in courses:
         days = {}

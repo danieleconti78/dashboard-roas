@@ -7,12 +7,13 @@ from googleapiclient.discovery import build
 CAL = "accademiaitalianasportiva@gmail.com"
 # (regex su titolo normalizzato, corso). Ordine: specifico -> generico. "corso più probabile".
 RULES = [
-    (r"pugil", "Preparatore Atletico Pugilato"),
+    (r"pugil|\bboxe\b", "Preparatore Atletico Pugilato"),
     (r"parto", "Ginnastica pre e post parto"),
     (r"ludic|motori[ao]", "Istruttore Attivita Ludico Motorie"),
     (r"cadillac", "Pilates Cadillac"), (r"\bchair\b", "Pilates Chair"),
-    # presenza: senza citta' nel titolo non e' attribuibile a Prato/Milano/Torino -> esclusa dall'online
+    # presenza: esclusa dall'online; la sede si conta dal registro promemoria (calls_from_log)
     (r"(?=.*pres)(?=.*(ref|reformer|mat|pilat))", None),
+    (r"(?=.*\b(prato|milano|roma|riccione|piacenza|matera|tortona|massa|carrara|napoli|torino)\b)(?=.*\b(ref|reformer|pilates)\b)", None),
     (r"\bvolley\b", "Match Analyst Pallavolo"), (r"\bbasket\b", "Match Analyst Basket"),
     (r"\bmental\b", "Mental Coach"), (r"\bfutsal\b", "Calcio a 5 (Futsal)"),
     (r"\brunn?\b|running", "Istruttore Running"),
@@ -38,6 +39,63 @@ def course_of(title):
         if re.search(pat, n):
             return c
     return None
+
+# --- Call dal registro promemoria (Promemoria_Call_Log, foglio lead AIC; colonna I = titolo del calendario). ---
+# Copre TUTTI i calendari delle call (CAL e' uno solo) dal 24/9/2026: da li' si prendono Pugilato (scritto "boxe")
+# e Reformer in presenza, che i commerciali scrivono "ref pres roma <tel>", "roma ref <tel>" o solo "roma <tel>".
+PUGILATO = "Preparatore Atletico Pugilato"
+NON_VENDITA = r"saldo|livel|\bliv\b|secondo|massag|organizzativ|formazione|riunione|colloquio"
+CORSI_LOG = ("", "-", "Pilates Reformer", "Pilates Matwork")   # corso letto dal registro: gli altri non sono presenza
+
+
+def _titolo(t):
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
+
+
+def presenza_of(title, corso_log, phone, sedi, contatti):
+    """Corso 'Reformer presenza <Citta>' di una call, "?" se e' in presenza ma la sede non si capisce, None se non lo e'.
+    sedi = corsi in presenza noti; contatti = {corso: contatti dei lead} (sede dal telefono se il titolo non la dice)."""
+    n = _titolo(title)
+    if (corso_log or "").strip() not in CORSI_LOG or re.search(NON_VENDITA, n):
+        return None
+    for c in sedi:
+        citta = _titolo(c.replace("Reformer presenza", ""))
+        if re.search(r"\b(" + "|".join(citta.split()) + r")\b", n):   # "Massa Carrara": basta una delle due parole
+            return c
+    if not re.search(r"\bpres(enza)?\b", n):
+        return None
+    trovate = [c for c in sedi if phone and "p:" + phone in contatti.get(c, {})]
+    return trovate[0] if len(trovate) == 1 else "?"
+
+
+def calls_from_log(rows, sedi, contatti):
+    """Righe A:I del registro -> ({(corso, giorno): call}, primo giorno del registro, call in presenza senza sede)."""
+    from contacts import norm_phone
+    from leads import _date
+    out, visti, primo, senza_sede = defaultdict(int), set(), None, 0
+    for r in rows:
+        d = _date(r[0]) if r else None
+        if d is None: continue
+        g = lambda i: str(r[i]).strip() if len(r) > i else ""
+        primo = min(primo or d, d)
+        c = PUGILATO if g(5) == PUGILATO else presenza_of(g(8), g(5), norm_phone(g(3)), sedi, contatti)
+        if c is None or (d, g(3), g(8)) in visti:      # stessa call registrata due volte
+            continue
+        visti.add((d, g(3), g(8)))
+        if c == "?": senza_sede += 1
+        else: out[(c, d)] += 1
+    return out, primo, senza_sede
+
+
+def merge_log(calls, log, primo, sedi):
+    """Dal primo giorno del registro in poi, Pugilato e presenza vengono SOLO dal registro (niente doppioni)."""
+    if primo is None:
+        return calls                                   # registro non letto: resta il calendario
+    speciali = set(sedi) | {PUGILATO}
+    out = defaultdict(int, {k: v for k, v in calls.items() if not (k[0] in speciali and k[1] >= primo)})
+    for k, v in log.items(): out[k] += v
+    return out
+
 
 def _svc():
     creds = service_account.Credentials.from_service_account_file(
